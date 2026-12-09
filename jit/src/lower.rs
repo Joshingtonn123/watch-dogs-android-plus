@@ -161,7 +161,7 @@ fn compute_function_usage(
             _ => {}
         }
         match m {
-            Mnemonic::Push | Mnemonic::Pop | Mnemonic::Pushfq | Mnemonic::Popfq | Mnemonic::Ret => {
+            Mnemonic::Push | Mnemonic::Pop | Mnemonic::Pushfq | Mnemonic::Popfq | Mnemonic::Pushf | Mnemonic::Popf | Mnemonic::Ret => {
                 used_gprs |= 1 << 4;
                 written_gprs |= 1 << 4;
             }
@@ -212,6 +212,7 @@ fn compute_function_usage(
             || matches!(
                 m,
                 Mnemonic::Pushfq
+                    | Mnemonic::Pushf
                     | Mnemonic::Lahf
                     | Mnemonic::Loope
                     | Mnemonic::Loopne
@@ -227,7 +228,7 @@ fn compute_function_usage(
         {
             uses_flags = true;
         }
-        if matches!(m, Mnemonic::Popfq | Mnemonic::Cld | Mnemonic::Std) {
+        if matches!(m, Mnemonic::Popfq | Mnemonic::Popf | Mnemonic::Cld | Mnemonic::Std) {
             uses_flags = true;
             writes_flags = true;
             writes_df = true;
@@ -469,7 +470,7 @@ fn compute_live_flags(
         }
         matches!(
             ins.mnemonic(),
-            Mnemonic::Pushfq | Mnemonic::Pushfd | Mnemonic::Lahf | Mnemonic::Cpuid
+            Mnemonic::Pushfq | Mnemonic::Pushfd | Mnemonic::Pushf | Mnemonic::Lahf | Mnemonic::Cpuid
             | Mnemonic::Rdtsc | Mnemonic::Rdtscp | Mnemonic::Syscall | Mnemonic::Sysenter
             | Mnemonic::Ud2 | Mnemonic::Int3 | Mnemonic::Int
             | Mnemonic::Fcmovb | Mnemonic::Fcmovnb | Mnemonic::Fcmove | Mnemonic::Fcmovne
@@ -2364,11 +2365,30 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 self.mem_store(nrsp, fl, 8);
                 return Ok(false);
             }
-            Mnemonic::Popfq => {
+            Mnemonic::Pushf => {
+                self.flush_state_to_cpu();
+                let fl = self.b.ins().load(types::I64, mf_trusted(), self.cpu, 136);
                 let rsp = self.b.use_var(self.regs[4]);
-                let fl = self.mem_load(rsp, 8);
-                let nrsp = self.b.ins().iadd_imm(rsp, 8);
+                let nrsp = self.b.ins().iadd_imm(rsp, -2);
                 self.b.def_var(self.regs[4], nrsp);
+                self.mem_store(nrsp, fl, 2);
+                return Ok(false);
+            }
+            Mnemonic::Popfq | Mnemonic::Popf => {
+                let is_16 = m == Mnemonic::Popf;
+                let w = if is_16 { 2 } else { 8 };
+                let rsp = self.b.use_var(self.regs[4]);
+                let raw = self.mem_load(rsp, w);
+                let nrsp = self.b.ins().iadd_imm(rsp, w as i64);
+                self.b.def_var(self.regs[4], nrsp);
+                let fl = if is_16 {
+                    let old = self.b.ins().load(types::I64, mf_trusted(), self.cpu, 136);
+                    let hi = self.b.ins().band_imm(old, !0xFFFFi64);
+                    let lo = self.b.ins().band_imm(raw, 0xFFFFi64);
+                    self.b.ins().bor(hi, lo)
+                } else {
+                    raw
+                };
                 self.b.ins().store(mf_trusted(), fl, self.cpu, 136);
                 let extract = |b: &mut FunctionBuilder, fl: Value, mask: u64| -> Value {
                     let m = b.ins().band_imm(fl, mask as i64);

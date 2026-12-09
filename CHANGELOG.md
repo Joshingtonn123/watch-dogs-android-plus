@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.1 (Clean-Room Lazy JIT — `PUSHF`/`POPF` + Runtime Hardening)
+- **JIT `PUSHF` (`0x66 0x9C`, `mnemonic_id=642`) & `POPF` (`0x66 0x9D`) support (`jit/src/lower.rs`, #1):** Implemented 16-bit operand-size flag stack push/pop including Trap Flag (`TF=0x100`) single-step handling matching `POPFQ`, fixing the immediate `se64_jit_unsupported_stop (mnemonic_id=642)` startup crash inside `Disrupt_b64.dll` `DllMain` on alternate retail PC builds.
+- **UCRT `_aligned_realloc(p, 0, align)` stack fix (`runtime/src/ue5_compat.c`):** Fixed a double `RET` stack-pop bug when `_aligned_realloc` is invoked with `size == 0`.
+
 ## v0.1.0 (Initial Release — Clean-Room Lazy JIT + Self-Build AOT)
 - Initial clean-room Android ARM64 port of **Watch_Dogs** (PC Win64, Disrupt Engine, DirectX 11), hardware-verified on Samsung Galaxy Tab S8 Ultra (`SM-X900`, Snapdragon 8 Gen 1 / Adreno 730, Android 16) through Ubisoft intro, Title Screen, 3D Main Menu, New Game, opening cinematics, real-time 3D May Stadium gameplay (`Shoot Maurice.`), save-and-Continue reload, and clean restart without Force-Stop.
 - Clean-room DXBC SM5.0 shader reflection (`runtime/src/d3d_reflect.c`: `D3DReflect`, `ID3D11ShaderReflection`, `ConstantBuffer`, `Variable`, `Type`, `RD11` stride offsets, HLSL basic type fallback) enabling all 4,600+ Disrupt vertex/pixel/compute shaders to bind constant buffers, SRVs, UAVs, and samplers cleanly.
