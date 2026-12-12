@@ -1309,29 +1309,83 @@ typedef struct {
 static void extract_pe_authenticode_cn(const char *host_path, char *out, size_t cap)
 {
     out[0] = 0;
+    errno = 0;
     FILE *f = fopen(host_path, "rb");
-    if (!f) return;
+    if (!f) {
+        int e = errno;
+        w64_log("[crypt-diag] open failed path=%s errno=%d (%s)", host_path, e, strerror(e));
+        return;
+    }
+    struct stat st;
+    if (fstat(fileno(f), &st) == 0)
+        w64_log("[crypt-diag] opened path=%s size=%lld", host_path, (long long)st.st_size);
+    else
+        w64_log("[crypt-diag] fstat failed path=%s errno=%d (%s)", host_path, errno, strerror(errno));
+
     uint8_t hdr[0x400];
-    if (fread(hdr, 1, sizeof hdr, f) < 0x100) { fclose(f); return; }
+    size_t got = fread(hdr, 1, sizeof hdr, f);
+    if (got < 0x100) {
+        w64_log("[crypt-diag] header read too short bytes=%zu ferror=%d feof=%d", got, ferror(f), feof(f));
+        fclose(f);
+        return;
+    }
+    int has_mz = hdr[0] == 'M' && hdr[1] == 'Z';
     uint32_t pe_off = 0;
     memcpy(&pe_off, hdr + 0x3C, 4);
-    if (pe_off + 0x100 > sizeof hdr) { fclose(f); return; }
+    w64_log("[crypt-diag] DOS header MZ=%d e_lfanew=0x%x", has_mz, pe_off);
+    if (pe_off + 0x100 > sizeof hdr) {
+        w64_log("[crypt-diag] PE header offset outside header window: e_lfanew=0x%x", pe_off);
+        fclose(f);
+        return;
+    }
+    int has_pe = !memcmp(hdr + pe_off, "PE\0\0", 4);
     uint16_t magic = 0;
     memcpy(&magic, hdr + pe_off + 24, 2);
-    uint32_t dd_off = pe_off + 24 + (magic == 0x20B ? 112u : 96u) + 4u * 8u; /* Security dir */
+    w64_log("[crypt-diag] PE signature=%d optional_magic=0x%x", has_pe, magic);
+
+    uint32_t dd_off = pe_off + 24 + (magic == 0x20B ? 112u : 96u) + 4u * 8u;
+    if (dd_off + 8 > sizeof hdr) {
+        w64_log("[crypt-diag] security directory outside header buffer: dd_off=0x%x", dd_off);
+        fclose(f);
+        return;
+    }
     uint32_t sec_off = 0, sec_sz = 0;
     memcpy(&sec_off, hdr + dd_off, 4);
     memcpy(&sec_sz, hdr + dd_off + 4, 4);
-    if (!sec_off || sec_sz < 16 || sec_sz > 256 * 1024) { fclose(f); return; }
+    w64_log("[crypt-diag] security directory file_offset=0x%x size=0x%x", sec_off, sec_sz);
+    if (!sec_off || sec_sz < 16 || sec_sz > 256 * 1024) {
+        w64_log("[crypt-diag] no usable certificate directory (offset=%u size=%u)", sec_off, sec_sz);
+        fclose(f);
+        return;
+    }
     uint8_t *buf = malloc(sec_sz);
-    if (!buf) { fclose(f); return; }
-    if (fseek(f, (long)sec_off, SEEK_SET) != 0 || fread(buf, 1, sec_sz, f) != sec_sz) {
-        free(buf); fclose(f); return;
+    if (!buf) {
+        w64_log("[crypt-diag] certificate allocation failed size=%u", sec_sz);
+        fclose(f);
+        return;
+    }
+    errno = 0;
+    if (fseek(f, (long)sec_off, SEEK_SET) != 0) {
+        int e = errno;
+        w64_log("[crypt-diag] certificate seek failed offset=%u errno=%d (%s)", sec_off, e, strerror(e));
+        free(buf);
+        fclose(f);
+        return;
+    }
+    size_t cert_got = fread(buf, 1, sec_sz, f);
+    if (cert_got != sec_sz) {
+        w64_log("[crypt-diag] certificate read short bytes=%zu expected=%u ferror=%d feof=%d", cert_got, sec_sz, ferror(f), feof(f));
+        free(buf);
+        fclose(f);
+        return;
     }
     fclose(f);
+    w64_log("[crypt-diag] certificate blob read successfully bytes=%u", sec_sz);
+
     /* Scan DER PKCS#7 for OID 2.5.4.3 (06 03 55 04 03 = id-at-commonName).
      * Pick the non-CA/non-timestamp leaf signer CN (fallback to last CN seen). */
     char last_cn[256] = { 0 };
+    unsigned cn_count = 0;
     for (size_t i = 0; i + 8 < sec_sz; i++) {
         if (buf[i] == 0x06 && buf[i+1] == 0x03 && buf[i+2] == 0x55 && buf[i+3] == 0x04 && buf[i+4] == 0x03) {
             uint8_t tag = buf[i+5];
@@ -1341,6 +1395,7 @@ static void extract_pe_authenticode_cn(const char *host_path, char *out, size_t 
                 memcpy(tmp, buf + i + 7, slen);
                 tmp[slen] = 0;
                 snprintf(last_cn, sizeof last_cn, "%s", tmp);
+                cn_count++;
                 if (!strstr(tmp, "CA") && !strstr(tmp, "Root") && !strstr(tmp, "Time") &&
                     !strstr(tmp, "VeriSign") && !strstr(tmp, "DigiCert") && !strstr(tmp, "Symantec") &&
                     !strstr(tmp, "Thawte") && !strstr(tmp, "Class 3")) {
@@ -1351,9 +1406,9 @@ static void extract_pe_authenticode_cn(const char *host_path, char *out, size_t 
         }
     }
     if (!out[0] && last_cn[0]) snprintf(out, cap, "%s", last_cn);
+    w64_log("[crypt-diag] CN scan complete candidates=%u selected=%s", cn_count, out[0] ? out : "<none>");
     free(buf);
 }
-
 static uint8_t g_fake_signer_blob[16] = { 1, 2, 3, 4 };
 static uint8_t g_fake_cert_info[256];
 
@@ -1363,20 +1418,32 @@ static void CryptQueryObject_(CPU *c)
     uint64_t pv_obj = A(1);
     uint64_t p_enc = A(5), p_ctype = A(6), p_ftype = A(7), p_store = A(8), p_msg = A(9), p_ctx = A(10);
     wd_cert_ctx_t *ctx = calloc(1, sizeof *ctx);
+    if (!ctx) {
+        w64_log("[crypt-diag] CryptQueryObject context allocation failed");
+        RET(0);
+    }
     ctx->encoding = 0x10001u;
     ctx->p_cert_info = (uint64_t)(uintptr_t)g_fake_cert_info;
     ctx->h_store = (uint64_t)(uintptr_t)ctx;
-    if (obj_type == 1 /* CERT_QUERY_OBJECT_FILE */ && pv_obj) {
+    w64_log("[crypt-diag] CryptQueryObject object_type=%u pv_obj=%#llx", obj_type, (unsigned long long)pv_obj);
+    if (obj_type == 1 && pv_obj) {
         char *win = w16_to_utf8((const uint16_t *)(uintptr_t)pv_obj, -1);
-        char host[1024];
-        w64_host_path(win, host, sizeof host);
-        extract_pe_authenticode_cn(host, ctx->cn, sizeof ctx->cn);
-        w64_log("[crypt] CryptQueryObject(%s) -> CN=\"%s\"", win, ctx->cn);
-        free(win);
+        char host[1024] = { 0 };
+        if (!win) {
+            w64_log("[crypt-diag] UTF-16 path conversion failed");
+        } else {
+            w64_host_path(win, host, sizeof host);
+            w64_log("[crypt-diag] path map win=%s host=%s", win, host);
+            extract_pe_authenticode_cn(host, ctx->cn, sizeof ctx->cn);
+            w64_log("[crypt] CryptQueryObject(%s) -> CN=\"%s\"", win, ctx->cn);
+            free(win);
+        }
+    } else {
+        w64_log("[crypt-diag] file path not parsed (object_type=%u pv_obj=%#llx)", obj_type, (unsigned long long)pv_obj);
     }
     if (p_enc) wr32(p_enc, 0x10001u);
-    if (p_ctype) wr32(p_ctype, 10u /* CERT_QUERY_CONTENT_PKCS7_SIGNED_EMBED */);
-    if (p_ftype) wr32(p_ftype, 1u /* CERT_QUERY_FORMAT_BINARY */);
+    if (p_ctype) wr32(p_ctype, 10u);
+    if (p_ftype) wr32(p_ftype, 1u);
     if (p_store) wr64(p_store, (uint64_t)(uintptr_t)ctx);
     if (p_msg) wr64(p_msg, (uint64_t)(uintptr_t)ctx);
     if (p_ctx) wr64(p_ctx, 0);
