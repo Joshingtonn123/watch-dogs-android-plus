@@ -9,8 +9,8 @@ android {
         applicationId = "ch.plum.wdrecomp"
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.1.1"
+        versionCode = 9
+        versionName = "0.1.2"
         ndk { abiFilters += "arm64-v8a" }
         val isLazy = System.getenv("WD_LAZY_JIT") != "0"
         buildConfigField("boolean", "LAZY_JIT", isLazy.toString())
@@ -18,7 +18,7 @@ android {
     buildFeatures { buildConfig = true }
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
             /* Preserve patchelf-patched .dynstr PT_LOAD alignment on prebuilt Turnip;
              * AGP's llvm-strip shifts .dynstr offset and breaks dlopen on Android 15/16. */
             keepDebugSymbols += "**/libvulkan_turnip.so"
