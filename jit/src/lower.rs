@@ -443,16 +443,12 @@ fn compute_sync_profile(decoded: &DecodedFunction) -> (bool, HashSet<u64>) {
 fn compute_live_flags(
     decoded: &DecodedFunction,
     stop_pc: u64,
-    identity_mem: bool,
+    _identity_mem: bool,
 ) -> HashMap<u64, u32> {
     let mut starts: Vec<u64> = decoded.block_starts.iter().copied()
         .filter(|s| decoded.instructions.contains_key(s))
         .collect();
     starts.sort_unstable();
-
-    let is_call = |ins: &Instruction| -> bool {
-        matches!(ins.flow_control(), FlowControl::Call | FlowControl::IndirectCall)
-    };
 
     let is_barrier = |pc: u64, ins: &Instruction| -> bool {
         if stop_pc != 0 && pc == stop_pc {
@@ -462,8 +458,7 @@ fn compute_live_flags(
             return true;
         }
         match ins.flow_control() {
-            FlowControl::Call | FlowControl::IndirectCall => return !identity_mem,
-            FlowControl::Return => return !identity_mem,
+            FlowControl::Call | FlowControl::IndirectCall | FlowControl::Return => return true,
             FlowControl::IndirectBranch | FlowControl::Exception | FlowControl::Interrupt
             | FlowControl::XbeginXabortXend => return true,
             _ => {}
@@ -525,7 +520,7 @@ fn compute_live_flags(
                     break;
                 }
                 FlowControl::Return => {
-                    exits_conservatively = !identity_mem;
+                    exits_conservatively = true;
                     break;
                 }
                 FlowControl::Interrupt if ins.mnemonic() == Mnemonic::Int3 => {
@@ -549,10 +544,6 @@ fn compute_live_flags(
             if is_barrier(ipc, ins) {
                 gen = ALL_ARITH_FLAGS;
                 kill = 0;
-            } else if identity_mem && is_call(ins) {
-                // Win64 ABI: arithmetic flags are caller-clobbered across CALL.
-                gen = 0;
-                kill = ALL_ARITH_FLAGS;
             } else {
                 let k = (ins.rflags_written() | ins.rflags_cleared() | ins.rflags_set() | ins.rflags_undefined())
                     & ALL_ARITH_FLAGS;
@@ -599,8 +590,6 @@ fn compute_live_flags(
             result.insert(ipc, live);
             if is_barrier(ipc, ins) {
                 live = ALL_ARITH_FLAGS;
-            } else if identity_mem && is_call(ins) {
-                live = 0;
             } else {
                 let k = (ins.rflags_written() | ins.rflags_cleared() | ins.rflags_set() | ins.rflags_undefined())
                     & ALL_ARITH_FLAGS;
@@ -1023,7 +1012,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     }
 
     pub(crate) fn flush_state_for_call_or_ret(&mut self) {
-        let flush_flags = self.usage.writes_flags && (!self.identity_mem || self.usage.writes_df);
+        let flush_flags = self.usage.writes_flags;
         self.flush_state_to_cpu_ex(flush_flags);
     }
 
@@ -1680,8 +1669,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         self.b.seal_block(err_blk);
         self.b.switch_to_block(ok_blk);
         self.b.seal_block(ok_blk);
-        let reload_flags = !self.identity_mem || self.cur_live_flags != 0 || self.usage.writes_df;
-        self.load_state_from_cpu_ex(reload_flags);
+        self.load_state_from_cpu_ex(true);
     }
 
     pub(crate) fn emit_poll_backedge(&mut self) {
