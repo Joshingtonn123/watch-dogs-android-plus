@@ -123,6 +123,21 @@ static float read_sample(const xavoice_t *v, const xabuf_t *b, uint32_t frame, i
     return 0.0f;
 }
 
+static void read_stereo(const xavoice_t *v, const xabuf_t *b, uint32_t frame, float *l, float *r)
+{
+    *l = read_sample(v, b, frame, 0);
+    *r = v->channels >= 2 ? read_sample(v, b, frame, 1) : *l;
+    if (v->channels == 6) {
+        /* Windows 5.1 order FL FR FC LFE SL SR. Omit LFE and reserve
+         * headroom for correlated full-scale center and surround. */
+        const float gain = 0.70710678f;
+        const float scale = 1.0f / (1.0f + 2.0f * gain);
+        float center = gain * read_sample(v, b, frame, 2);
+        *l = scale * (*l + center + gain * read_sample(v, b, frame, 4));
+        *r = scale * (*r + center + gain * read_sample(v, b, frame, 5));
+    }
+}
+
 static uint32_t voice_avail_out_frames(const xavoice_t *v)
 {
     int bps = (v->bits_per_sample / 8) * (v->channels > 0 ? v->channels : 1);
@@ -340,8 +355,8 @@ static void *xa_mixer_thread(void *arg)
                     v->loops_left = v->qn > 0 ? v->q[v->qh].loop_count : 0;
                     continue;
                 }
-                float sl = read_sample(v, b, fi, 0);
-                float sr = v->channels >= 2 ? read_sample(v, b, fi, 1) : sl;
+                float sl, sr;
+                read_stereo(v, b, fi, &sl, &sr);
                 mix[i * 2 + 0] += sl * gl;
                 mix[i * 2 + 1] += sr * gr;
                 v->cur_pos += step;
