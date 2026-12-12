@@ -378,6 +378,7 @@ static void VirtualFree_(CPU *c)
  * protection change only has to report the previous protection. */
 static void VirtualProtect_(CPU *c)
 {
+    w64_boot_protect(A(0), A(1), AU(2));
     if (w64_trace) w64_log("[k32] VirtualProtect(addr=%#llx sz=%llu prot=%#x)", (unsigned long long)A(0), (unsigned long long)A(1), AU(2));
     if (A(3)) wr32(A(3), 0x04 /* PAGE_READWRITE */);
     RET(1);

@@ -371,7 +371,10 @@ int w64_module_attach(w64_module_t *m)
     tls_callbacks(c, m, 1);
     if (m->is_dll && m->entry) {
         w64_log("[mod] DllMain %s (PROCESS_ATTACH)", m->spec->name);
+        int trace_boot = !strcasecmp(m->spec->name, "Disrupt_b64");
+        if (trace_boot) w64_boot_begin(m);
         uint64_t r = w64_call(c, m->entry, 3, m->base, 1ull, 0ull);
+        if (trace_boot) w64_boot_end((uint32_t)r ? "ok" : "failed");
         if (!(uint32_t)r) { w64_log("[mod] DllMain %s failed", m->spec->name); return -1; }
 #ifdef W64_LAZY_JIT
         {

@@ -50,6 +50,7 @@ void w64_log(const char *fmt, ...)
  * guest call chain (no frame pointers needed). */
 void w64_backtrace(CPU *c)
 {
+    w64_boot_end("backtrace");
     if (!c) return;
     w64_log("  rip %#llx rsp %#llx rax %#llx rcx %#llx rdx %#llx r8 %#llx r9 %#llx",
             (unsigned long long)c->rip, (unsigned long long)c->rsp, (unsigned long long)c->rax,
@@ -162,6 +163,65 @@ uint64_t w64_now_ns(void)
 #define REG_MAX 8192
 static const w64_export_t *g_reg[REG_MAX];
 static int g_nreg;
+
+/* #9: only the Disrupt PROCESS_ATTACH thread. Keep function identities,
+ * never guest strings, and report only image-relative locations. */
+enum { BOOT_HISTORY = 6 };
+static __thread struct {
+    const w64_module_t *module;
+    w64_fn calls[BOOT_HISTORY];
+    unsigned next, count;
+    uint64_t offset, bytes;
+    uint32_t prot;
+    int have_protect;
+} boot;
+
+void w64_boot_begin(const w64_module_t *module)
+{
+    memset(&boot, 0, sizeof boot);
+    boot.module = module;
+}
+
+static inline void boot_import(w64_fn fn)
+{
+    if (!boot.module) return;
+    boot.calls[boot.next] = fn;
+    boot.next = (boot.next + 1) % BOOT_HISTORY;
+    if (boot.count < BOOT_HISTORY) boot.count++;
+}
+
+void w64_boot_protect(uint64_t addr, uint64_t size, uint32_t prot)
+{
+    if (!boot.module) return;
+    boot.offset = addr - boot.module->base;
+    boot.bytes = size;
+    boot.prot = prot;
+    boot.have_protect = 1;
+}
+
+void w64_boot_end(const char *result)
+{
+    const w64_module_t *m = boot.module;
+    if (!m) return;
+    boot.module = NULL;
+    w64_log("[wd-start] Disrupt %s entry_rva=%#llx imports=%u", result,
+            (unsigned long long)(m->entry - m->base), boot.count);
+    for (unsigned i = 0; i < boot.count; ++i) {
+        w64_fn fn = boot.calls[(boot.next + BOOT_HISTORY - boot.count + i) % BOOT_HISTORY];
+        const char *name = "unknown";
+        for (int j = 0; fn && j < g_nreg; ++j) {
+            if (g_reg[j]->fn == fn) { name = g_reg[j]->name; break; }
+        }
+        w64_log("[wd-start] import[%u]=%.64s", i, name);
+    }
+    if (boot.have_protect) {
+        char where[32] = "outside-image";
+        if (boot.offset < m->size)
+            snprintf(where, sizeof where, "rva=%#llx", (unsigned long long)boot.offset);
+        w64_log("[wd-start] VirtualProtect %s bytes=%llu prot=%#x", where,
+                (unsigned long long)boot.bytes, boot.prot);
+    }
+}
 
 void w64_register(const w64_export_t *tab)
 {
@@ -468,6 +528,7 @@ void dispatch(CPU *c, uint64_t target)
             if (g_slot_stat < 0) { g_slot_stat = getenv("W64_GLSTAT") != NULL; if (g_slot_stat) g_slot_calls = calloc(W64_SENT_SLOTS, sizeof *g_slot_calls); }
             if (g_slot_calls) __atomic_fetch_add(&g_slot_calls[i], 1, __ATOMIC_RELAXED);
         }
+        boot_import(s->fn);
         if (w64_trace) w64_log("[imp] %s", s->name);
         t_cur_slot = i;
         if (!s->fn) { unimpl_import(c); return; }

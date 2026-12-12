@@ -9,8 +9,8 @@ android {
         applicationId = "ch.plum.wdrecomp"
         minSdk = 29
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.1.2"
+        versionCode = 10
+        versionName = "0.1.3"
         ndk { abiFilters += "arm64-v8a" }
         val isLazy = System.getenv("WD_LAZY_JIT") != "0"
         buildConfigField("boolean", "LAZY_JIT", isLazy.toString())

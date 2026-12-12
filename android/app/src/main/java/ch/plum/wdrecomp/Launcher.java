@@ -304,8 +304,8 @@ public class Launcher extends Activity {
             for (int i = start; i < lines.length; i++) {
                 String line = lines[i];
                 /* Collapse repetitive teardown/DXGI query spam so real errors stay visible */
-                if (line.contains("Unknown interface query") || line.contains("DeleteCriticalSection")
-                        || line.contains("VirtualFree") || line.startsWith("warn:  hp: fence sync")) {
+                if (!line.startsWith("[wd-start] ") && (line.contains("Unknown interface query") || line.contains("DeleteCriticalSection")
+                        || line.contains("VirtualFree") || line.startsWith("warn:  hp: fence sync"))) {
                     suppressed++;
                     continue;
                 }
