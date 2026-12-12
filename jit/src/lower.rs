@@ -434,12 +434,9 @@ fn compute_sync_profile(decoded: &DecodedFunction) -> (bool, HashSet<u64>) {
 }
 
 /// Exact CFG backwards liveness pass for arithmetic RFLAGS (`CF|PF|AF|ZF|SF|OF`).
-/// In cold-prefix verification mode (`identity_mem == false`), every CALL, RET, TAIL,
-/// helper-flushing op, indirect jump, and `stop_pc` forces `ALL_ARITH_FLAGS` live so the
-/// cold-prefix snapshot remains 100% bit-exact.
-/// In NT mode (`identity_mem == true`), Win64 ABI marks arithmetic flags volatile across
-/// `CALL` and `RET`, eliminating dead flag computations in function epilogues (`add rsp, N; ret`)
-/// and before calls (`sub rsp, N; call`) while keeping `TAIL`/indirect/barriers conservative.
+/// Every CALL, RET, TAIL, helper-flushing op, indirect jump, and `stop_pc` is conservative
+/// in all modes. In particular, do not apply the Win64 volatile-flags rule at guest CALL/RET:
+/// obfuscated code may use CALL/RET as jumps and inspect the flags on the far side.
 fn compute_live_flags(
     decoded: &DecodedFunction,
     stop_pc: u64,
