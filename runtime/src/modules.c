@@ -16,6 +16,31 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef W64_LAZY_JIT
+#include "known_game_hashes.h"
+extern int32_t w64_sha256_digest(const uint8_t *data, size_t len, uint8_t *digest_out);
+
+static void w64_sha256_to_hex(const uint8_t digest[32], char out[65])
+{
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < 32; i++) {
+        out[i * 2] = hex[digest[i] >> 4];
+        out[i * 2 + 1] = hex[digest[i] & 0x0f];
+    }
+    out[64] = 0;
+}
+
+static const char *w64_known_sha256_label(const char *module_name, const char *digest_hex)
+{
+    for (size_t i = 0; i < w64_known_game_sha256_count; i++) {
+        const w64_known_game_sha256_t *known = &w64_known_game_sha256[i];
+        if (!strcmp(known->module_name, module_name) && !strcmp(known->sha256, digest_hex))
+            return known->label;
+    }
+    return NULL;
+}
+#endif
+
 w64_module_t g_mods[W64_MAX_MODULES];
 int g_nmods;
 static pthread_mutex_t g_mod_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -72,6 +97,24 @@ static int map_module(w64_module_t *m, const char *gamedir)
     uint8_t *f = malloc((size_t)st.st_size);
     if (!f || read(fd, f, (size_t)st.st_size) != st.st_size) { close(fd); free(f); return -1; }
     close(fd);
+#ifdef W64_LAZY_JIT
+    if (w64_sha256_digest(f, (size_t)st.st_size, m->file_sha256) != 0) {
+        w64_log("[sha256] failed to hash original file %s", path);
+        free(f);
+        return -1;
+    }
+    m->file_size = (uint64_t)st.st_size;
+    m->file_sha256_valid = 1;
+    {
+        char digest_hex[65];
+        const char *known_label;
+        w64_sha256_to_hex(m->file_sha256, digest_hex);
+        known_label = w64_known_sha256_label(m->spec->name, digest_hex);
+        w64_log("[sha256] module=%s file_size=%llu full_file=%s reference=%s",
+                m->spec->name, (unsigned long long)m->file_size, digest_hex,
+                known_label ? known_label : "unlisted (not rejected)");
+    }
+#endif
     uint32_t pe; memcpy(&pe, f + 0x3c, 4);
     uint16_t magic; memcpy(&magic, f + pe + 24, 2);
     if (memcmp(f + pe, "PE\0\0", 4) || magic != 0x20b) { w64_log("[mod] %s: not a PE32+ image", path); free(f); return -1; }

@@ -98,6 +98,27 @@ pub fn sha256_hex_prefix(data: &[u8], bytes: usize) -> String {
     s
 }
 
+/// C ABI used by the Win64 module loader to fingerprint the original on-disk PE bytes.
+/// Returns 0 on success and -1 for invalid pointers. This does not validate signatures.
+#[no_mangle]
+pub unsafe extern "C" fn w64_sha256_digest(
+    data: *const u8,
+    len: usize,
+    digest_out: *mut u8,
+) -> i32 {
+    if digest_out.is_null() || (data.is_null() && len != 0) {
+        return -1;
+    }
+    let input: &[u8] = if len == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(data, len)
+    };
+    let digest = sha256(input);
+    core::ptr::copy_nonoverlapping(digest.as_ptr(), digest_out, digest.len());
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

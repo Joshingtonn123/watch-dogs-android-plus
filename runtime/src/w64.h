@@ -84,6 +84,9 @@ typedef struct {
     int mapped, attached, is_dll, tls_index, load_order, no_thread_calls;
     uint64_t tls_start, tls_end, tls_zero, tls_index_va, tls_callbacks;
     uint32_t exp_rva, exp_size, pdata_rva, pdata_size;
+    uint8_t file_sha256[32];
+    uint64_t file_size;
+    int file_sha256_valid;
 } w64_module_t;
 extern w64_module_t g_mods[W64_MAX_MODULES];
 extern int g_nmods;

@@ -1,6 +1,6 @@
 //! Persistent ASLR-safe on-device relocatable JIT code cache (`<userdir>/jit_cache/`).
 //!
-//! Format: append-only binary log `<cache_dir>/re2jit-v1-<arch>-<pe_sha16>.bin`.
+//! Format: append-only binary log `<cache_dir>/wdjit-v1-<arch>-c<caps>-t<tso>-<pe_sha16>-m<module_set_sha256>.bin`.
 //! Each record stores the unpatched relocatable machine code + `(offset, helper_id)` table.
 //! On reload, `patch_relocs` fills in current-process helper addresses so cached code is
 //! 100% ASLR-safe across restarts, and truncated tail records are safely ignored.
@@ -230,6 +230,7 @@ impl DiskCache {
     pub fn open_and_load(
         cache_dir: &str,
         pe_sha16: &str,
+        module_set_sha256: &str,
         pe_size: u64,
         arena: &WxArena,
         nt_table: &CodeTable,
@@ -280,7 +281,9 @@ impl DiskCache {
         };
 
         // 2. Load mutable Lazy-JIT cache on top (any unharvested functions append here).
-        let path = dir.join(format!("wdjit-v{CACHE_VERSION}-{arch}-c{caps}-t{tso}-{pe_sha16}.bin"));
+        let path = dir.join(format!(
+            "wdjit-v{CACHE_VERSION}-{arch}-c{caps}-t{tso}-{pe_sha16}-m{module_set_sha256}.bin"
+        ));
         let (header_ok, jit_loaded, valid_len) = load_cache_file(&path, pe_size, arena, nt_table);
         let loaded = aot_loaded + jit_loaded;
 
@@ -401,15 +404,40 @@ mod tests {
 
         let arena = WxArena::new();
         let table = CodeTable::new();
-        let (dc, loaded) = DiskCache::open_and_load(dir.to_str().unwrap(), sha16, pe_size, &arena, &table);
+        let module_set_sha256 = "11".repeat(32);
+        let (dc, loaded) = DiskCache::open_and_load(
+            dir.to_str().unwrap(),
+            sha16,
+            &module_set_sha256,
+            pe_size,
+            &arena,
+            &table,
+        );
         assert!(dc.is_some());
         assert_eq!(loaded, 2);
+        let other_module_set_sha256 = "22".repeat(32);
+        let (dc_other, _) = DiskCache::open_and_load(
+            dir.to_str().unwrap(),
+            sha16,
+            &other_module_set_sha256,
+            pe_size,
+            &WxArena::new(),
+            &CodeTable::new(),
+        );
+        assert!(dc_other.is_some());
+        assert_ne!(
+            dc.as_ref().unwrap().path(),
+            dc_other.as_ref().unwrap().path(),
+            "different full-file module hashes must get different Lazy-JIT caches"
+        );
         assert_eq!(table.get_tagged(0x14000_1000).map(|(_, eh)| eh), Some(false));
         assert_eq!(table.get_tagged(0x14000_2000).map(|(_, eh)| eh), Some(true));
         // Appending a new Lazy-JIT function writes to mutable cache, not AOT bundle
         let aot_len_before = fs::metadata(&aot_c0).unwrap().len();
         dc.as_ref().unwrap().append(0x14000_4000, 0, &mk_dummy());
         assert_eq!(fs::metadata(&aot_c0).unwrap().len(), aot_len_before);
+        drop(dc);
+        drop(dc_other);
         let _ = fs::remove_dir_all(&dir);
     }
 }

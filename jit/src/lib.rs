@@ -160,10 +160,21 @@ pub unsafe extern "C" fn w64_jit_init(
     image_bytes: *const u8,
     image_size: usize,
     cache_dir: *const c_char,
+    module_hashes: *const u8,
+    module_count: usize,
 ) -> i32 {
-    if image_bytes.is_null() || image_size == 0 {
+    if image_bytes.is_null()
+        || image_size == 0
+        || module_hashes.is_null()
+        || module_count == 0
+        || module_count > 16
+    {
         return -1;
     }
+    // C passes one raw-file SHA-256 digest (32 bytes) for each loaded PE module,
+    // in the same order used by the runtime's module registry.
+    let module_hash_bytes = core::slice::from_raw_parts(module_hashes, module_count * 32);
+    let module_set_sha256 = sha256::sha256_hex_prefix(module_hash_bytes, 32);
     let eng = engine();
     let pe = MappedPe::from_memory(image_base, image_bytes, image_size);
     let pe_slice = core::slice::from_raw_parts(image_bytes, image_size);
@@ -203,6 +214,7 @@ pub unsafe extern "C" fn w64_jit_init(
     let (dc, loaded) = DiskCache::open_and_load(
         cache_dir_str,
         &pe_sha16,
+        &module_set_sha256,
         image_size as u64,
         &eng.arena,
         &eng.nt_table,
@@ -211,7 +223,7 @@ pub unsafe extern "C" fn w64_jit_init(
     *eng.cache.write().unwrap() = dc;
 
     eprintln!(
-        "[jit] init base=0x{:x} size=0x{:x} code=0x{:x}..0x{:x} pdata={} eh={} cached={} sha16={}",
+        "[jit] init base=0x{:x} size=0x{:x} code=0x{:x}..0x{:x} pdata={} eh={} cached={} sha16={} module_set_sha256={}",
         pe.base,
         pe.size,
         pe.code_lo,
@@ -219,7 +231,8 @@ pub unsafe extern "C" fn w64_jit_init(
         pe.pdata.len(),
         pe.eh_funcs.len(),
         loaded,
-        pe_sha16
+        pe_sha16,
+        module_set_sha256
     );
     let mut imgs = eng.images.write().unwrap();
     imgs.clear();

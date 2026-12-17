@@ -76,7 +76,8 @@ _Static_assert(offsetof(SeCpu, mxcsr) == 500, "SeCpu.mxcsr offset mismatch");
 /* Rust exports from jit/src/lib.rs */
 extern void w64_jit_set_eh_hook(void *eh_call_fn);
 extern void w64_jit_set_trap_hook(void *trap_fn);
-extern int32_t w64_jit_init(uint64_t image_base, const uint8_t *image_bytes, size_t image_size, const char *cache_dir);
+extern int32_t w64_jit_init(uint64_t image_base, const uint8_t *image_bytes, size_t image_size,
+                            const char *cache_dir, const uint8_t *module_hashes, size_t module_count);
 extern int32_t w64_jit_add_image(uint64_t image_base, const uint8_t *image_bytes, size_t image_size);
 extern int32_t w64_jit_call(SeCpu *c, uint64_t target);
 extern int32_t w64_jit_call_raw(SeCpu *c, uint64_t target);
@@ -226,14 +227,23 @@ static int g_jit_ready;
 
 int w64_jit_setup(const char *userdir)
 {
-    if (g_nmods <= 0) return -1;
+    if (g_nmods <= 0 || g_nmods > W64_MAX_MODULES) return -1;
+    uint8_t module_hashes[W64_MAX_MODULES * 32];
+    for (int i = 0; i < g_nmods; i++) {
+        if (!g_mods[i].file_sha256_valid) {
+            w64_log("[jit] missing original-file SHA-256 for module %s; refusing unsafe cache identity",
+                    g_mods[i].spec->name);
+            return -1;
+        }
+        memcpy(module_hashes + (size_t)i * 32, g_mods[i].file_sha256, 32);
+    }
     char cdir[1200];
     snprintf(cdir, sizeof cdir, "%s/jit_cache", userdir && *userdir ? userdir : ".");
     mkdir(cdir, 0777);
     w64_jit_set_eh_hook((void *)(uintptr_t)w64_jit_eh_call);
     w64_jit_set_trap_hook((void *)(uintptr_t)w64_jit_single_step);
     if (w64_jit_init(g_mods[0].base, (const uint8_t *)(uintptr_t)g_mods[0].base,
-                     (size_t)g_mods[0].size, cdir) != 0) {
+                     (size_t)g_mods[0].size, cdir, module_hashes, (size_t)g_nmods) != 0) {
         w64_log("[jit] w64_jit_init failed");
         return -1;
     }
