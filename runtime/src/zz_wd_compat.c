@@ -1296,7 +1296,7 @@ static void GdipDisposeImage_(CPU *c) { free(AP(0)); RET(0); }
 static void WinVerifyTrust_(CPU *c)
 {
     w64_log("[crypt-call] WinVerifyTrust hwnd=%#llx action=%#llx data=%#llx",
-            (unsigned long long)A(1), (unsigned long long)A(2), (unsigned long long)A(3));
+            (unsigned long long)A(0), (unsigned long long)A(1), (unsigned long long)A(2));
     RET(0 /* existing compatibility result; diagnostic only */);
 }
 
@@ -1462,8 +1462,8 @@ static void CryptQueryObject_(CPU *c)
 static void CryptMsgGetParam_(CPU *c)
 {
     uint64_t pv = A(3), pcb = A(4);
-    w64_log("[crypt-call] CryptMsgGetParam msg=%#llx type=%u flags=%u out=%#llx size_ptr=%#llx",
-            (unsigned long long)A(2), AU(0), AU(1), (unsigned long long)pv, (unsigned long long)pcb);
+    w64_log("[crypt-call] CryptMsgGetParam hmsg=%#llx param_type=%u flags=%u out=%#llx size_ptr=%#llx",
+            (unsigned long long)A(0), AU(1), AU(2), (unsigned long long)pv, (unsigned long long)pcb);
     const uint32_t sz = 176; /* sizeof(CMSG_SIGNER_INFO) on x64 */
     if (!pcb) RET(0);
     if (!pv) { wr32(pcb, sz); RET(1); }
@@ -1480,7 +1480,7 @@ static void CertFindCertificateInStore_(CPU *c)
 {
     uint64_t hstore = A(0);
     uint64_t result = hstore ? hstore : (uint64_t)(uintptr_t)g_fake_cert_info;
-    w64_log("[crypt-call] CertFindCertificateInStore store=%#llx encoding=%u find_type=%u flags=%u para=%#llx prev=%#llx -> %#llx",
+    w64_log("[crypt-call] CertFindCertificateInStore store=%#llx encoding=%u find_flags=%u find_type=%u para=%#llx prev=%#llx -> %#llx",
             (unsigned long long)hstore, AU(1), AU(2), AU(3), (unsigned long long)A(4),
             (unsigned long long)A(5), (unsigned long long)result);
     RET(result);

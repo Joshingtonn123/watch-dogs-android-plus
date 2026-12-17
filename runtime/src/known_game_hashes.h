@@ -15,7 +15,7 @@ static const w64_known_game_sha256_t w64_known_game_sha256[] = {
     {
         "watch_dogs",
         "user-uploaded watch_dogs.exe (provided 2026-12-17)",
-        "2985b12b1e931be0ba47d584c50957a92d8a8bac0022e22f88b6a7928fc8c154b"
+        "2985b12b1e931be0ba47d584c50957a92d8a8bac002e22f88b6a7928fc8c154b"
     },
     {
         "Disrupt_b64",
