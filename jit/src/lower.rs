@@ -1133,6 +1133,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let base = ins.memory_base();
         if base == Register::RIP {
             acc = Some(self.b.ins().iconst(types::I64, ins.memory_displacement64() as i64));
+        } else if base == Register::EIP {
+            acc = Some(self.b.ins().iconst(types::I64, (ins.memory_displacement64() as u32) as i64));
         } else if base != Register::None {
             let bv = self.read_gpr(base);
             acc = Some(bv);
