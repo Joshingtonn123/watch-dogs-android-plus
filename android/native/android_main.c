@@ -15,6 +15,9 @@
 #include <sys/system_properties.h>
 #include <ucontext.h>
 #include <unistd.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 void *hp_wsi_set_window(ANativeWindow *window);
 int hp_wsi_has_window(void);
@@ -347,6 +350,189 @@ static void mkdirs(const char *path)
     mkdir(buf, 0777);
 }
 
+
+static int wd_percent_from_env(const char *name)
+{
+    const char *s = getenv(name);
+    int value = (s && *s) ? atoi(s) : 100;
+    if (value < 25) value = 25;
+    if (value > 100) value = 100;
+    return 25 + ((value - 25 + 2) / 5) * 5;
+}
+
+static const char *wd_lod_from_percent(int percent)
+{
+    if (percent < 50) return "low";
+    if (percent <= 75) return "medium";
+    return "high";
+}
+
+/* Update one XML opening-tag attribute without replacing unrelated profile data.
+ * insert_missing=0 is used for unverified CrowdDensity/Density fields: change them
+ * only if the user's existing profile already contains those attribute names. */
+static int wd_xml_set_attr(char *xml, size_t capacity,
+                           const char *tag, const char *attribute,
+                           const char *value, int insert_missing)
+{
+    char needle[96];
+    snprintf(needle, sizeof(needle), "<%s", tag);
+    char *start = strstr(xml, needle);
+    if (!start) return 0;
+
+    char after = start[strlen(needle)];
+    if (after != ' ' && after != '\t' && after != '\r' &&
+        after != '\n' && after != '>' && after != '/') return 0;
+
+    char *end = start + strlen(needle);
+    char quote = 0;
+    while (*end) {
+        if (quote) {
+            if (*end == quote) quote = 0;
+        } else if (*end == '"' || *end == '\'') {
+            quote = *end;
+        } else if (*end == '>') {
+            break;
+        }
+        ++end;
+    }
+    if (!*end) return 0;
+
+    size_t attr_len = strlen(attribute);
+    char *a = start;
+    while ((a = strstr(a, attribute)) != NULL && a < end) {
+        int boundary = a == start || a[-1] == ' ' || a[-1] == '\t'
+                || a[-1] == '\r' || a[-1] == '\n';
+        char *eq = a + attr_len;
+        if (boundary && eq < end && *eq == '=') {
+            char q = eq[1];
+            if (q != '"' && q != '\'') return 0;
+            char *v = eq + 2;
+            char *close = strchr(v, q);
+            if (!close || close > end) return 0;
+
+            size_t old_len = (size_t)(close - v);
+            size_t new_len = strlen(value);
+            size_t total_len = strlen(xml);
+            if (new_len > old_len &&
+                total_len + (new_len - old_len) + 1 > capacity) return 0;
+
+            memmove(v + new_len, close, total_len - (size_t)(close - xml) + 1);
+            memcpy(v, value, new_len);
+            return 1;
+        }
+        a += attr_len;
+    }
+
+    if (!insert_missing) return 0;
+
+    size_t position = (size_t)(end - xml);
+    if (position > 0 && xml[position - 1] == '/') --position;
+
+    size_t value_len = strlen(value);
+    size_t add_len = 1 + attr_len + 2 + value_len + 1;
+    size_t total_len = strlen(xml);
+    if (total_len + add_len + 1 > capacity) return 0;
+
+    memmove(xml + position + add_len, xml + position, total_len - position + 1);
+    char *out = xml + position;
+    *out++ = ' ';
+    memcpy(out, attribute, attr_len);
+    out += attr_len;
+    *out++ = '=';
+    *out++ = '"';
+    memcpy(out, value, value_len);
+    out += value_len;
+    *out = '"';
+    return 1;
+}
+
+static int wd_patch_profile_xml(const char *path, int sw, int sh,
+                                const char *texture, const char *aa,
+                                const char *qlevel, const char *environment_level,
+                                const char *geometry_level, const char *shadow_level,
+                                const char *reflection_level, const char *ssao_level,
+                                int pedestrian_pct, int traffic_pct)
+{
+    FILE *in = fopen(path, "rb");
+    if (!in) return 0;
+    if (fseek(in, 0, SEEK_END) != 0) { fclose(in); return 0; }
+    long file_len = ftell(in);
+    if (file_len < 1 || file_len > (8 * 1024 * 1024)) { fclose(in); return 0; }
+    rewind(in);
+
+    size_t capacity = (size_t)file_len + 8192;
+    char *xml = (char *)malloc(capacity);
+    if (!xml) { fclose(in); return 0; }
+    size_t bytes = fread(xml, 1, (size_t)file_len, in);
+    fclose(in);
+    if (bytes != (size_t)file_len) { free(xml); return 0; }
+    xml[bytes] = '\0';
+
+    if (!strstr(xml, "<RenderProfile") || !strstr(xml, "<quality")) {
+        w64_log("[config] GamerProfile.xml missing expected RenderProfile/quality tags; left unchanged");
+        free(xml);
+        return 0;
+    }
+
+    char sx[24], sy[24], ped[16], traffic[16];
+    snprintf(sx, sizeof(sx), "%d", sw);
+    snprintf(sy, sizeof(sy), "%d", sh);
+    snprintf(ped, sizeof(ped), "%.2f", pedestrian_pct / 100.0);
+    snprintf(traffic, sizeof(traffic), "%.2f", traffic_pct / 100.0);
+
+    int updates = 0;
+    updates += wd_xml_set_attr(xml, capacity, "RenderProfile", "ResolutionX", sx, 1);
+    updates += wd_xml_set_attr(xml, capacity, "RenderProfile", "ResolutionY", sy, 1);
+    updates += wd_xml_set_attr(xml, capacity, "RenderProfile", "PCCustomTextureQuality", texture, 1);
+    updates += wd_xml_set_attr(xml, capacity, "RenderProfile", "PCCustomAntialiasingQuality", aa, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "ResolutionX", sx, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "ResolutionY", sy, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "EnvironmentQuality", environment_level, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "GeometryQuality", geometry_level, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "TerrainQuality", "low", 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "ShadowQuality", shadow_level, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "ParaboloidReflectionQuality", reflection_level, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "SSAOQuality", ssao_level, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "PostFxQuality", qlevel, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "WaterQuality", qlevel, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "VegetationQuality", qlevel, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "ShadingQuality", qlevel, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "ParticlesQuality", qlevel, 1);
+    updates += wd_xml_set_attr(xml, capacity, "quality", "AntiAliasingQuality", aa, 1);
+
+    /* These two fields are not present in all GamerProfile.xml variants.
+     * Never invent them: update them only where the file already defines them. */
+    int crowd_found = 0;
+    crowd_found += wd_xml_set_attr(xml, capacity, "RenderProfile", "CrowdDensity", ped, 0);
+    crowd_found += wd_xml_set_attr(xml, capacity, "GameProfile", "CrowdDensity", ped, 0);
+    int density_found = 0;
+    density_found += wd_xml_set_attr(xml, capacity, "RenderProfile", "Density", traffic, 0);
+    density_found += wd_xml_set_attr(xml, capacity, "GameProfile", "Density", traffic, 0);
+    if (!crowd_found || !density_found) {
+        w64_log("[config] optional density attrs found: CrowdDensity=%d Density=%d",
+                crowd_found, density_found);
+    }
+
+    char temporary[1700];
+    snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+    FILE *out = fopen(temporary, "wb");
+    if (!out) { free(xml); return 0; }
+    size_t output_len = strlen(xml);
+    int ok = fwrite(xml, 1, output_len, out) == output_len;
+    if (fclose(out) != 0) ok = 0;
+
+    if (ok && rename(temporary, path) == 0) {
+        w64_log("[config] patched GamerProfile.xml (%d attrs)", updates);
+    } else {
+        unlink(temporary);
+        w64_log("[config] failed to atomically replace patched GamerProfile.xml");
+        ok = 0;
+    }
+
+    free(xml);
+    return ok;
+}
+
 /* Seed a Watch_Dogs GamerProfile.xml using its CustomQuality profile format.
  * Avoid TextureResolutionQuality: NVIDIA's Watch_Dogs guide reports that editing it crashes.
  * Use the documented PCCustomTextureQuality, reflection, LOD, post-FX and AA controls instead. */
@@ -364,28 +550,37 @@ static void seed_wd_config(const char *userdir, int sw, int sh, int fps_cap, con
     int is_low = (preset && strcmp(preset, "low") == 0);
     int is_high = (preset && strcmp(preset, "high") == 0);
 
-    char want_sig[128], have_sig[128] = "";
-    snprintf(want_sig, sizeof want_sig, "%s:%d:%dx%d:r%d\n",
-             preset ? preset : "balanced", fps_cap, sw, sh, low_ram);
-    FILE *mf = fopen(mp, "rb");
-    if (mf) {
-        size_t n = fread(have_sig, 1, sizeof have_sig - 1, mf);
-        have_sig[n] = 0;
-        fclose(mf);
-    }
-    if (access(p, F_OK) == 0 && strcmp(have_sig, want_sig) == 0) return;
+    int pedestrian_pct = wd_percent_from_env("W64_PEDESTRIAN_DENSITY");
+    int traffic_pct = wd_percent_from_env("W64_TRAFFIC_DENSITY");
+    int props_pct = wd_percent_from_env("W64_PROPS_DENSITY");
+    int environment_pct = pedestrian_pct < traffic_pct ? pedestrian_pct : traffic_pct;
 
     const char *qlevel = is_low ? "low" : (is_high ? "high" : "medium");
     const char *texq = is_low ? "low" : (is_high ? (low_ram ? "medium" : "high") : "medium");
     const char *aa = is_low ? "off" : "temporalsmaa";
-    const char *reflectionq = is_low ? "low" : qlevel;
     const char *postfxq = is_low ? "low" : qlevel;
     const char *waterq = is_low ? "low" : qlevel;
-    const char *lodq = is_low ? "low" : qlevel;
+    const char *reflectionq = is_low ? "low" : qlevel;
+    const char *environment_level = wd_lod_from_percent(environment_pct);
+    const char *geometry_level = wd_lod_from_percent(props_pct);
 
-    FILE *f = fopen(p, "wb");
-    if (!f) return;
-    fprintf(f,
+    const char *shadows_env = getenv("W64_SHADOWS_ON");
+    int shadows_on = shadows_env ? (atoi(shadows_env) != 0) : !is_low;
+    /* The supported minimum is "low"; "off" is not a known ShadowQuality value. */
+    const char *shadow_level = shadows_on ? qlevel : "low";
+    const char *reflection_level = shadows_on ? reflectionq : "low";
+    const char *ssao_level = shadows_on ? "hbao+_low" : "off";
+
+    char want_sig[256];
+    snprintf(want_sig, sizeof want_sig,
+             "%s:%d:%dx%d:r%d:s%d:p%d:t%d:w%d\n",
+             preset ? preset : "balanced", fps_cap, sw, sh, low_ram,
+             shadows_on, pedestrian_pct, traffic_pct, props_pct);
+
+    if (access(p, F_OK) != 0) {
+        FILE *f = fopen(p, "wb");
+        if (!f) return;
+        fprintf(f,
         "<GamerProfile bFirstUplayBoot=\"0\" bFirstMPBoot=\"0\" bNeverShowUplayFlow=\"1\" bAskAgainLaterToS=\"0\" NbTimesUserWasAskedForPremiumMembership=\"0\">\r\n"
         "\t<SoundProfile />\r\n"
         "\t<RenderProfile "
@@ -432,11 +627,22 @@ static void seed_wd_config(const char *userdir, int sw, int sh, int fps_cap, con
         sw, sh, qlevel, postfxq, waterq, reflectionq,
         qlevel, qlevel, qlevel, qlevel, qlevel, qlevel, qlevel, aa);
     fclose(f);
+    }
 
-    mf = fopen(mp, "wb");
+    if (!wd_patch_profile_xml(p, sw, sh, texq, aa, qlevel,
+            environment_level, geometry_level, shadow_level,
+            reflection_level, ssao_level, pedestrian_pct, traffic_pct)) {
+        w64_log("[config] GamerProfile.xml not patched; existing content preserved");
+        return;
+    }
+
+    FILE *mf = fopen(mp, "wb");
     if (mf) { fputs(want_sig, mf); fclose(mf); }
-    w64_log("[android] wrote GamerProfile.xml (%dx%d, preset=%s, %d fps, tex=%s, aa=%s, low_ram=%d)",
-            sw, sh, preset ? preset : "balanced", fps_cap, texq, aa, low_ram);
+    w64_log("[android] GamerProfile updated: preset=%s res=%dx%d fps=%d shadows=%s "
+            "ped=%d%% traffic=%d%% props=%d%% env=%s geometry=%s terrain=low",
+            preset ? preset : "balanced", sw, sh, fps_cap,
+            shadows_on ? "on" : "minimum", pedestrian_pct, traffic_pct,
+            props_pct, environment_level, geometry_level);
 }
 
 __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
@@ -447,6 +653,9 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
     mkdir(w64_userdir, 0777);
     setenv("DXVK_STATE_CACHE_PATH", w64_userdir, 0);
     setenv("DXVK_LOG_PATH", w64_userdir, 0);
+    /* Enable live frame-rate/frame-time HUD unless a custom HUD is already selected. */
+    if (!getenv("DXVK_HUD") || !*getenv("DXVK_HUD"))
+        setenv("DXVK_HUD", "fps,frametimes", 0);
     {
         const char *mcache_env = getenv("WD_MESA_CACHE_DIR");
         char mcache[1200];
@@ -495,6 +704,7 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
                 "d3d11.disableMsaa = True\n"
                 "d3d11.relaxedBarriers = False\n"
                 "d3d11.floatControls = False\n"
+                "dxvk.hud = fps,frametimes\n"
                 "dxvk.numCompilerThreads = %d\n"
                 "dxgi.maxFrameLatency = %d\n",
                 (fcap0 <= 30) ? 2 : 3,
