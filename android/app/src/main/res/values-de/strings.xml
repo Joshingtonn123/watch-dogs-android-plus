@@ -17,6 +17,10 @@
     <string name="preset_balanced">Ausgewogen (Empfohlen)</string>
     <string name="preset_high">Hoch (PC-Qualität)</string>
     <string name="setting_res">Auflösung: %1$s</string>
+    <string name="res_180p">180p (Extrem niedrig · 320 px)</string>
+    <string name="res_280p">280p (Sehr niedrig · 496 px)</string>
+    <string name="res_360p">360p (Niedrig · 640 px)</string>
+    <string name="res_424p">424p (Niedrig · 752 px)</string>
     <string name="res_540p">540p (Am schnellsten · 960 px)</string>
     <string name="res_720p">720p (Ausgewogen · 1280 px)</string>
     <string name="res_900p">900p (Scharf · 1600 px)</string>
@@ -38,6 +42,11 @@
     <string name="touch_auto">Auto (bei Gamepad ausblenden)</string>
     <string name="touch_on">Immer an</string>
     <string name="touch_off">Aus</string>
+    <string name="setting_tso">JIT-Speicherordnung (TSO): %1$s</string>
+    <string name="tso_smart">Smart TSO (Schnell - Empfohlen)</string>
+    <string name="tso_store_release">Smart TSO + Store-Release</string>
+    <string name="tso_strict">Strict TSO (Standard / Sicher)</string>
+    <string name="tso_off">TSO aus (Experimentell, maximale FPS)</string>
     <string name="status_data_found">Spieldaten gefunden (%1$s · %2$s).</string>
     <string name="status_source_internal">Interner Speicher</string>
     <string name="status_source_sdcard">SD-Karte</string>
