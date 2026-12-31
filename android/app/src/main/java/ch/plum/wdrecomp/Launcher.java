@@ -39,15 +39,17 @@ import java.util.Locale;
 public class Launcher extends Activity {
     private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_DRIVER = 3, EXPORT_LOG = 4;
     static final String PREFS = "wdrecomp";
-    static final String PREF_RES = "res_mode";     // 540 | 720 | 900 | native
-    static final String PREF_PRESET = "gfx_preset"; // low | balanced | high
-    static final String PREF_FPS = "fps_cap";      // 30 | 60
-    static final String PREF_TOUCH = "touch_mode"; // auto | on | off
+    static final String PREF_RES = "res_mode";
+    static final String PREF_PRESET = "gfx_preset";
+    static final String PREF_FPS = "fps_cap";
+    static final String PREF_TOUCH = "touch_mode";
+    static final String PREF_TSO = "jit_tso";       // 0 | 1 | 2 | 3
 
     private TextView status, helpView;
     private ProgressBar bar;
     private Button play, importBtn, packBtn, cancelBtn;
-    private Button presetBtn, resBtn, fpsBtn, touchBtn, drvBtn, importDrvBtn, removeDrvBtn, clearJitBtn, copyLogBtn, exportLogBtn;
+    private Button presetBtn, resBtn, fpsBtn, touchBtn, tsoBtn;
+    private Button drvBtn, importDrvBtn, removeDrvBtn, clearJitBtn, copyLogBtn, exportLogBtn;
     private android.os.ParcelFileDescriptor packFd;
     private GameImporter importer;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -177,6 +179,7 @@ public class Launcher extends Activity {
     private String defaultPreset() { return "balanced"; }
     private int defaultFps() { return 30; }
     private String defaultRes() { return "720"; }
+    private String defaultTso() { return "3"; }
 
     private void updateSettingButtons() {
         SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -189,10 +192,17 @@ public class Launcher extends Activity {
 
         String res = p.getString(PREF_RES, defaultRes());
         int resStr = R.string.res_720p;
-        if ("540".equals(res)) resStr = R.string.res_540p;
-        else if ("900".equals(res)) resStr = R.string.res_900p;
-        else if ("1080".equals(res)) resStr = R.string.res_1080p;
-        else if ("native".equals(res)) resStr = R.string.res_native;
+        switch (res) {
+            case "180": resStr = R.string.res_180p; break;
+            case "280": resStr = R.string.res_280p; break;
+            case "360": resStr = R.string.res_360p; break;
+            case "424": resStr = R.string.res_424p; break;
+            case "540": resStr = R.string.res_540p; break;
+            case "900": resStr = R.string.res_900p; break;
+            case "1080": resStr = R.string.res_1080p; break;
+            case "native": resStr = R.string.res_native; break;
+            default: resStr = R.string.res_720p; break;
+        }
         resBtn.setText(getString(R.string.setting_res, getString(resStr)));
 
         int fps = p.getInt(PREF_FPS, defaultFps());
@@ -203,6 +213,17 @@ public class Launcher extends Activity {
         if ("on".equals(touch)) tStr = R.string.touch_on;
         else if ("off".equals(touch)) tStr = R.string.touch_off;
         touchBtn.setText(getString(R.string.setting_touch, getString(tStr)));
+
+        String tso = p.getString(PREF_TSO, defaultTso());
+        int tsoStr = R.string.tso_strict;
+        switch (tso) {
+            case "0": tsoStr = R.string.tso_off; break;
+            case "1": tsoStr = R.string.tso_smart; break;
+            case "2": tsoStr = R.string.tso_store_release; break;
+            case "3": tsoStr = R.string.tso_strict; break;
+            default: tsoStr = R.string.tso_strict; break;
+        }
+        tsoBtn.setText(getString(R.string.setting_tso, getString(tsoStr)));
 
         drvBtn.setText(getString(R.string.setting_driver, driverLabel(p)));
         VulkanDriverManager.CustomDriver selCustom = VulkanDriverManager.findSelected(this, p);
@@ -269,7 +290,8 @@ public class Launcher extends Activity {
           .append(" preset=").append(p.getString(PREF_PRESET, defaultPreset()))
           .append(" fps=").append(p.getInt(PREF_FPS, defaultFps()))
           .append(" driver=").append(p.getString(VulkanDriverManager.PREF_DRIVER_MODE, "auto"))
-          .append(" touch=").append(p.getString(PREF_TOUCH, "auto")).append('\n');
+          .append(" touch=").append(p.getString(PREF_TOUCH, "auto"))
+          .append(" tso=").append(p.getString(PREF_TSO, defaultTso())).append('\n');
         VulkanDriverManager.CustomDriver cd = VulkanDriverManager.findSelected(this, p);
         if (cd != null) {
             sb.append("Custom Vulkan Driver: ").append(cd.name).append(" (").append(cd.dirPath).append('/').append(cd.libName).append(")\n");
@@ -480,7 +502,18 @@ public class Launcher extends Activity {
         resBtn.setOnClickListener(v -> {
             SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
             String cur = p.getString(PREF_RES, defaultRes());
-            String next = "720".equals(cur) ? "900" : "900".equals(cur) ? "1080" : "1080".equals(cur) ? "native" : "native".equals(cur) ? "540" : "720";
+            String next;
+            switch (cur) {
+                case "720": next = "900"; break;
+                case "900": next = "1080"; break;
+                case "1080": next = "native"; break;
+                case "native": next = "540"; break;
+                case "540": next = "424"; break;
+                case "424": next = "360"; break;
+                case "360": next = "280"; break;
+                case "280": next = "180"; break;
+                default: next = "720"; break;
+            }
             p.edit().putString(PREF_RES, next).apply();
             updateSettingButtons();
         });
@@ -529,6 +562,30 @@ public class Launcher extends Activity {
         settingsRow2.addView(removeDrvBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
         settingsRow2.addView(touchBtn, wp);
         col.addView(settingsRow2);
+
+        LinearLayout settingsRow3 = new LinearLayout(this);
+        settingsRow3.setOrientation(LinearLayout.HORIZONTAL);
+        settingsRow3.setPadding(0, dp(6), 0, 0);
+
+        tsoBtn = new Button(this);
+        tsoBtn.setOnClickListener(v -> {
+            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            String cur = p.getString(PREF_TSO, defaultTso());
+            String next;
+            switch (cur) {
+                case "3": next = "1"; break;
+                case "1": next = "2"; break;
+                case "2": next = "0"; break;
+                default: next = "3"; break;
+            }
+            p.edit().putString(PREF_TSO, next).apply();
+            updateSettingButtons();
+        });
+
+        settingsRow3.addView(tsoBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        col.addView(settingsRow3);
+
         updateSettingButtons();
 
         LinearLayout toolsRow = new LinearLayout(this);
@@ -666,6 +723,7 @@ public class Launcher extends Activity {
         i.putExtra("gfx_preset", p.getString(PREF_PRESET, defaultPreset()));
         i.putExtra("fps_cap", p.getInt(PREF_FPS, defaultFps()));
         i.putExtra("touch_mode", p.getString(PREF_TOUCH, "auto"));
+        i.putExtra("jit_tso", p.getString(PREF_TSO, defaultTso()));
         VulkanDriverManager.CustomDriver cd = VulkanDriverManager.findSelected(this, p);
         if (cd != null) {
             i.putExtra("vk_driver", "custom");
