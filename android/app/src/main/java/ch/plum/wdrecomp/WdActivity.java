@@ -59,6 +59,28 @@ public class WdActivity extends SDLActivity {
     };
 
     @Override protected String[] getLibraries() {
+        /*
+         * SDLActivity calls this before loading SDL3 and libmain.so.
+         * Set TSO here, before libmain.so can initialize the Rust OnceLock
+         * used by arm_tso_mode().
+         */
+        String tso = getIntent() != null ? getIntent().getStringExtra("jit_tso") : null;
+        if (tso == null) {
+            SharedPreferences prefs = getSharedPreferences(Launcher.PREFS, MODE_PRIVATE);
+            tso = prefs.getString(Launcher.PREF_TSO, "3");
+        }
+        if (!"0".equals(tso) && !"1".equals(tso)
+                && !"2".equals(tso) && !"3".equals(tso)) {
+            tso = "3";
+        }
+
+        try {
+            android.system.Os.setenv("SE64_JIT_TSO", tso, true);
+            Log.i("WDRecomp", "SE64_JIT_TSO=" + tso + " (set before native library loading)");
+        } catch (Exception e) {
+            Log.e("WDRecomp", "Unable to set SE64_JIT_TSO before native library loading", e);
+        }
+
         return new String[] { "SDL3", "main" };
     }
 
@@ -219,14 +241,34 @@ public class WdActivity extends SDLActivity {
         /* Internal render resolution scaling (preserving exact device aspect ratio) */
         String resMode = (in != null && in.hasExtra("res_mode")) ? in.getStringExtra("res_mode") : prefs.getString(Launcher.PREF_RES, "720");
         if (!"native".equals(resMode)) {
-            int maxW = "540".equals(resMode) ? 960 : "900".equals(resMode) ? 1600 : "1080".equals(resMode) ? 1920 : 1280;
+            int maxW;
+            switch (resMode) {
+                case "180": maxW = 320; break;
+                case "280": maxW = 496; break;
+                case "360": maxW = 640; break;
+                case "424": maxW = 752; break;
+                case "540": maxW = 960; break;
+                case "720": maxW = 1280; break;
+                case "900": maxW = 1600; break;
+                case "1080": maxW = 1920; break;
+                default: maxW = 1280; break;
+            }
+
             DisplayMetrics dm = new DisplayMetrics();
             getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-            int w = Math.max(dm.widthPixels, dm.heightPixels), h = Math.min(dm.widthPixels, dm.heightPixels);
+            int w = Math.max(dm.widthPixels, dm.heightPixels);
+            int h = Math.min(dm.widthPixels, dm.heightPixels);
+
             if (w > maxW) {
-                int sw = maxW, sh = Math.round((float) h * maxW / w / 4f) * 4;
-                Log.i("WDRecomp", "render surface " + sw + "x" + sh + " (display " + w + "x" + h + ")");
-                mSurface.setLayoutParams(new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                int sw = maxW;
+                int sh = Math.max(4, Math.round((float) h * maxW / w / 4f) * 4);
+
+                Log.i("WDRecomp", "render surface " + sw + "x" + sh
+                        + " (display " + w + "x" + h + ")");
+
+                mSurface.setLayoutParams(new RelativeLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
                 mSurface.getHolder().setFixedSize(sw, sh);
                 nativeSetenv("W64_RENDER_SIZE", sw + "x" + sh);
             }
