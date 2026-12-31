@@ -69,8 +69,7 @@ public class WdActivity extends SDLActivity {
             SharedPreferences prefs = getSharedPreferences(Launcher.PREFS, MODE_PRIVATE);
             tso = prefs.getString(Launcher.PREF_TSO, "3");
         }
-        if (!"0".equals(tso) && !"1".equals(tso)
-                && !"2".equals(tso) && !"3".equals(tso)) {
+        if (!"1".equals(tso) && !"2".equals(tso) && !"3".equals(tso)) {
             tso = "3";
         }
 
@@ -206,6 +205,24 @@ public class WdActivity extends SDLActivity {
         int fpsCap = (in != null && in.hasExtra("fps_cap")) ? in.getIntExtra("fps_cap", 60) : prefs.getInt(Launcher.PREF_FPS, 60);
         nativeSetenv("W64_GFX_PRESET", preset);
         nativeSetenv("W64_FPS_CAP", String.valueOf(fpsCap));
+
+        boolean shadowsOn = in != null && in.hasExtra("shadows_on")
+                ? in.getBooleanExtra("shadows_on", false)
+                : prefs.getBoolean(Launcher.PREF_SHADOWS_ON, !"low".equals(preset));
+        int pedestrianDensity = in != null
+                ? in.getIntExtra("pedestrian_density", prefs.getInt(Launcher.PREF_PED_DENSITY, 100))
+                : prefs.getInt(Launcher.PREF_PED_DENSITY, 100);
+        int trafficDensity = in != null
+                ? in.getIntExtra("traffic_density", prefs.getInt(Launcher.PREF_TRAFFIC_DENSITY, 100))
+                : prefs.getInt(Launcher.PREF_TRAFFIC_DENSITY, 100);
+        int propsDensity = in != null
+                ? in.getIntExtra("props_density", prefs.getInt(Launcher.PREF_PROPS_DENSITY, 100))
+                : prefs.getInt(Launcher.PREF_PROPS_DENSITY, 100);
+
+        nativeSetenv("W64_SHADOWS_ON", shadowsOn ? "1" : "0");
+        nativeSetenv("W64_PEDESTRIAN_DENSITY", String.valueOf(pedestrianDensity));
+        nativeSetenv("W64_TRAFFIC_DENSITY", String.valueOf(trafficDensity));
+        nativeSetenv("W64_PROPS_DENSITY", String.valueOf(propsDensity));
         android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
         /* Most 120 Hz OLED panels reject 30 Hz and fall back to 120 Hz; request 60 Hz (exact 2x divider) for 30 FPS. */
         lp.preferredRefreshRate = (fpsCap <= 30) ? 60f : (float) fpsCap;
