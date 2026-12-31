@@ -20,6 +20,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.io.BufferedReader;
@@ -43,12 +44,16 @@ public class Launcher extends Activity {
     static final String PREF_PRESET = "gfx_preset";
     static final String PREF_FPS = "fps_cap";
     static final String PREF_TOUCH = "touch_mode";
-    static final String PREF_TSO = "jit_tso";       // 0 | 1 | 2 | 3
+    static final String PREF_TSO = "jit_tso";       // 1 | 2 | 3 only
+    static final String PREF_SHADOWS_ON = "shadows_on";
+    static final String PREF_PED_DENSITY = "pedestrian_density";
+    static final String PREF_TRAFFIC_DENSITY = "traffic_density";
+    static final String PREF_PROPS_DENSITY = "props_density";
 
     private TextView status, helpView;
     private ProgressBar bar;
     private Button play, importBtn, packBtn, cancelBtn;
-    private Button presetBtn, resBtn, fpsBtn, touchBtn, tsoBtn;
+    private Button presetBtn, resBtn, fpsBtn, touchBtn, tsoBtn, shadowsBtn;
     private Button drvBtn, importDrvBtn, removeDrvBtn, clearJitBtn, copyLogBtn, exportLogBtn;
     private android.os.ParcelFileDescriptor packFd;
     private GameImporter importer;
@@ -181,6 +186,44 @@ public class Launcher extends Activity {
     private String defaultRes() { return "720"; }
     private String defaultTso() { return "3"; }
 
+
+    private void addDensitySlider(LinearLayout parent, String prefKey, int labelRes) {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        int value = Math.max(25, Math.min(100, prefs.getInt(prefKey, 100)));
+
+        LinearLayout group = new LinearLayout(this);
+        group.setOrientation(LinearLayout.VERTICAL);
+        group.setPadding(0, dp(4), 0, dp(2));
+
+        TextView label = new TextView(this);
+        label.setTextColor(Color.rgb(210, 220, 230));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        label.setText(getString(labelRes, value));
+
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(15); // 25% through 100%, in 5% steps
+        slider.setProgress((value - 25) / 5);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int percent = 25 + progress * 5;
+                label.setText(getString(labelRes, percent));
+                if (fromUser) {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putInt(prefKey, percent).apply();
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) { }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { }
+        });
+
+        group.addView(label, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        group.addView(slider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        parent.addView(group, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
     private void updateSettingButtons() {
         SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
 
@@ -215,6 +258,10 @@ public class Launcher extends Activity {
         touchBtn.setText(getString(R.string.setting_touch, getString(tStr)));
 
         String tso = p.getString(PREF_TSO, defaultTso());
+        if ("0".equals(tso)) {
+            tso = "3";
+            p.edit().putString(PREF_TSO, tso).apply();
+        }
         int tsoStr = R.string.tso_strict;
         switch (tso) {
             case "0": tsoStr = R.string.tso_off; break;
@@ -224,6 +271,9 @@ public class Launcher extends Activity {
             default: tsoStr = R.string.tso_strict; break;
         }
         tsoBtn.setText(getString(R.string.setting_tso, getString(tsoStr)));
+        boolean shadowsOn = p.getBoolean(PREF_SHADOWS_ON, !"low".equals(preset));
+        shadowsBtn.setText(getString(R.string.setting_shadows,
+                getString(shadowsOn ? R.string.shadows_on : R.string.shadows_off)));
 
         drvBtn.setText(getString(R.string.setting_driver, driverLabel(p)));
         VulkanDriverManager.CustomDriver selCustom = VulkanDriverManager.findSelected(this, p);
@@ -291,7 +341,12 @@ public class Launcher extends Activity {
           .append(" fps=").append(p.getInt(PREF_FPS, defaultFps()))
           .append(" driver=").append(p.getString(VulkanDriverManager.PREF_DRIVER_MODE, "auto"))
           .append(" touch=").append(p.getString(PREF_TOUCH, "auto"))
-          .append(" tso=").append(p.getString(PREF_TSO, defaultTso())).append('\n');
+          .append(" tso=").append(p.getString(PREF_TSO, defaultTso()))
+          .append(" shadows=").append(p.getBoolean(PREF_SHADOWS_ON,
+                    !"low".equals(p.getString(PREF_PRESET, defaultPreset()))))
+          .append(" pedestrian=").append(p.getInt(PREF_PED_DENSITY, 100))
+          .append(" traffic=").append(p.getInt(PREF_TRAFFIC_DENSITY, 100))
+          .append(" props=").append(p.getInt(PREF_PROPS_DENSITY, 100)).append('\n');
         VulkanDriverManager.CustomDriver cd = VulkanDriverManager.findSelected(this, p);
         if (cd != null) {
             sb.append("Custom Vulkan Driver: ").append(cd.name).append(" (").append(cd.dirPath).append('/').append(cd.libName).append(")\n");
@@ -495,7 +550,9 @@ public class Launcher extends Activity {
             SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
             String cur = p.getString(PREF_PRESET, defaultPreset());
             String next = "low".equals(cur) ? "balanced" : "balanced".equals(cur) ? "high" : "low";
-            p.edit().putString(PREF_PRESET, next).apply();
+            SharedPreferences.Editor edit = p.edit().putString(PREF_PRESET, next);
+            if ("low".equals(next)) edit.putBoolean(PREF_SHADOWS_ON, false);
+            edit.apply();
             updateSettingButtons();
         });
         resBtn = new Button(this);
@@ -575,7 +632,7 @@ public class Launcher extends Activity {
             switch (cur) {
                 case "3": next = "1"; break;
                 case "1": next = "2"; break;
-                case "2": next = "0"; break;
+                case "2": next = "3"; break;
                 default: next = "3"; break;
             }
             p.edit().putString(PREF_TSO, next).apply();
@@ -585,6 +642,25 @@ public class Launcher extends Activity {
         settingsRow3.addView(tsoBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
         col.addView(settingsRow3);
+
+        LinearLayout settingsRow4 = new LinearLayout(this);
+        settingsRow4.setOrientation(LinearLayout.HORIZONTAL);
+        settingsRow4.setPadding(0, dp(6), 0, 0);
+        shadowsBtn = new Button(this);
+        shadowsBtn.setOnClickListener(v -> {
+            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            String preset = p.getString(PREF_PRESET, defaultPreset());
+            boolean current = p.getBoolean(PREF_SHADOWS_ON, !"low".equals(preset));
+            p.edit().putBoolean(PREF_SHADOWS_ON, !current).apply();
+            updateSettingButtons();
+        });
+        settingsRow4.addView(shadowsBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        col.addView(settingsRow4);
+
+        addDensitySlider(col, PREF_PED_DENSITY, R.string.setting_ped_density);
+        addDensitySlider(col, PREF_TRAFFIC_DENSITY, R.string.setting_traffic_density);
+        addDensitySlider(col, PREF_PROPS_DENSITY, R.string.setting_props_density);
 
         updateSettingButtons();
 
@@ -723,7 +799,12 @@ public class Launcher extends Activity {
         i.putExtra("gfx_preset", p.getString(PREF_PRESET, defaultPreset()));
         i.putExtra("fps_cap", p.getInt(PREF_FPS, defaultFps()));
         i.putExtra("touch_mode", p.getString(PREF_TOUCH, "auto"));
+        String preset = p.getString(PREF_PRESET, defaultPreset());
         i.putExtra("jit_tso", p.getString(PREF_TSO, defaultTso()));
+        i.putExtra("shadows_on", p.getBoolean(PREF_SHADOWS_ON, !"low".equals(preset)));
+        i.putExtra("pedestrian_density", p.getInt(PREF_PED_DENSITY, 100));
+        i.putExtra("traffic_density", p.getInt(PREF_TRAFFIC_DENSITY, 100));
+        i.putExtra("props_density", p.getInt(PREF_PROPS_DENSITY, 100));
         VulkanDriverManager.CustomDriver cd = VulkanDriverManager.findSelected(this, p);
         if (cd != null) {
             i.putExtra("vk_driver", "custom");
