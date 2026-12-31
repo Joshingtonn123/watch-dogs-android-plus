@@ -347,15 +347,17 @@ static void mkdirs(const char *path)
     mkdir(buf, 0777);
 }
 
-/* Seed Watch_Dogs GamerProfile.xml into the offline Uplay profile folder inside <userdir>
- * whenever the user switches Resolution, Graphics Preset, or FPS cap in the launcher. */
+/* Seed a Watch_Dogs GamerProfile.xml using its CustomQuality profile format.
+ * Avoid TextureResolutionQuality: NVIDIA's Watch_Dogs guide reports that editing it crashes.
+ * Use the documented PCCustomTextureQuality, reflection, LOD, post-FX and AA controls instead. */
 static void seed_wd_config(const char *userdir, int sw, int sh, int fps_cap, const char *preset)
 {
     char dir[1400], p[1500], mp[1500];
     snprintf(dir, sizeof dir, "%s/C/Users/Player/Documents/My Games/Watch_Dogs/00000000-0000-0000-0000-000000000001", userdir);
     mkdirs(dir);
     snprintf(p, sizeof p, "%s/GamerProfile.xml", dir);
-    snprintf(mp, sizeof mp, "%s/.cfg_wd_v1", userdir);
+    snprintf(mp, sizeof mp, "%s/.cfg_wd_v2", userdir);
+
     long pages = sysconf(_SC_PHYS_PAGES), ps = sysconf(_SC_PAGESIZE);
     uint64_t ram = (pages > 0 && ps > 0) ? (uint64_t)pages * (uint64_t)ps : (8ull << 30);
     int low_ram = (ram <= (9ull << 30));
@@ -373,16 +375,13 @@ static void seed_wd_config(const char *userdir, int sw, int sh, int fps_cap, con
     }
     if (access(p, F_OK) == 0 && strcmp(have_sig, want_sig) == 0) return;
 
-    const char *qual = is_low ? "low" : (is_high ? "high" : "medium");
+    const char *qlevel = is_low ? "low" : (is_high ? "high" : "medium");
     const char *texq = is_low ? "low" : (is_high ? (low_ram ? "medium" : "high") : "medium");
-    const char *shdq = is_low ? "low" : (is_high ? "high" : "low");
-    const char *refq = is_low ? "low" : (is_high ? "high" : "medium");
-    const char *shdrq = is_low ? "low" : (is_high ? "high" : "medium");
-    const char *watq = is_low ? "low" : (is_high ? "high" : "medium");
-    const char *lodq = is_low ? "low" : (is_high ? "high" : "medium");
-    const char *aa   = is_low ? "none" : "fxaa";
-    const char *ao   = is_low ? "off" : (is_high ? "hbaoplus_low" : "ssao");
-    int hdr = is_high ? 1 : 0;
+    const char *aa = is_low ? "off" : "temporalsmaa";
+    const char *reflectionq = is_low ? "low" : qlevel;
+    const char *postfxq = is_low ? "low" : qlevel;
+    const char *waterq = is_low ? "low" : qlevel;
+    const char *lodq = is_low ? "low" : qlevel;
 
     FILE *f = fopen(p, "wb");
     if (!f) return;
@@ -390,25 +389,38 @@ static void seed_wd_config(const char *userdir, int sw, int sh, int fps_cap, con
         "<GamerProfile bFirstUplayBoot=\"0\" bFirstMPBoot=\"0\" bNeverShowUplayFlow=\"1\" bAskAgainLaterToS=\"0\" NbTimesUserWasAskedForPremiumMembership=\"0\">\r\n"
         "\t<SoundProfile />\r\n"
         "\t<RenderProfile "
+        "PCCustomTextureQuality=\"%s\" "
+        "PCCustomAntialiasingQuality=\"%s\" "
+        "AlphaToCoverage=\"0\" "
         "ResolutionX=\"%d\" ResolutionY=\"%d\" "
-        "WindowMode=\"0\" "
-        "Quality=\"%s\" "
-        "TextureQuality=\"%s\" "
-        "ShadowQuality=\"%s\" "
-        "ReflectionsQuality=\"%s\" "
-        "ShaderQuality=\"%s\" "
-        "WaterQuality=\"%s\" "
-        "LevelOfDetailQuality=\"%s\" "
-        "AntiAliasingMode=\"%s\" "
-        "AmbientOcclusionQuality=\"%s\" "
-        "DeferredFxQuality=\"console\" "
-        "DepthOfField=\"0\" "
-        "MotionBlur=\"0\" "
-        "HDR=\"%d\" "
-        "VSync=\"0\" "
-        "MaxDriverBufferedFrames=\"1\" "
-        "RefreshRate=\"60\" "
-        "/>\r\n"
+        "Quality=\"_runtime\" QualityEditor=\"pc_editor\" "
+        "WindowMode=\"0\" WindowPosX=\"-1\" WindowPosY=\"-1\" "
+        "Force16_9=\"0\" ForceWidescreen=\"0\" WidescreenFOV=\"0\" "
+        "OutputScalingFactor=\"1\" AspectRatio=\"0\" VSync=\"0\" "
+        "MaxPrerenderedFrames=\"1\" RefreshRate=\"60\" "
+        "MaxDriverBufferedFrames=\"1\" ShowFPS=\"0\" "
+        "IsCalibrationSetup=\"1\" ClustersZPassMaxLOD=\"1\" "
+        "NewBrightness=\"1\" Contrast_v3=\"1\" NewGammaRamp=\"1\" "
+        "GammaRampR=\"1\" GammaRampG=\"1\" GammaRampB=\"1\" "
+        "AllowAsynchShaderLoading=\"1\">\r\n"
+        "\t\t<CustomQuality>\r\n"
+        "\t\t\t<quality "
+        "ResolutionX=\"%d\" ResolutionY=\"%d\" "
+        "EnvironmentQuality=\"%s\" AntiPortalQuality=\"default\" "
+        "PostFxQuality=\"%s\" TextureQuality=\"pc\" "
+        "WaterQuality=\"%s\" ParaboloidReflectionQuality=\"%s\" "
+        "DepthPassQuality=\"console\" VegetationQuality=\"%s\" "
+        "TerrainQuality=\"%s\" GeometryQuality=\"%s\" "
+        "LodDitheringQuality=\"console\" ShadowQuality=\"%s\" "
+        "ShadingQuality=\"%s\" RoadQuality=\"console\" "
+        "EditorQuality=\"console\" ParticlesQuality=\"%s\" "
+        "DeferredFxQuality=\"console\" HDR=\"1\" SuperSampling=\"0\" "
+        "HighPrecisionNormal=\"1\" RenderSplashes=\"0\" RenderRain=\"0\" "
+        "MotionBlurQuality=\"off\" SSAOQuality=\"off\" "
+        "DepthOfFieldQuality=\"off\" AntiAliasingQuality=\"%s\" "
+        "id=\"_runtime\" />\r\n"
+        "\t\t</CustomQuality>\r\n"
+        "\t</RenderProfile>\r\n"
         "\t<NetworkProfile />\r\n"
         "\t<GameProfile />\r\n"
         "\t<RealTreeProfile />\r\n"
@@ -416,12 +428,15 @@ static void seed_wd_config(const char *userdir, int sw, int sh, int fps_cap, con
         "\t<ControlMapProfile />\r\n"
         "\t<AlternateControlMapProfile />\r\n"
         "</GamerProfile>\r\n",
-        sw, sh, qual, texq, shdq, refq, shdrq, watq, lodq, aa, ao, hdr);
+        texq, aa, sw, sh,
+        sw, sh, qlevel, postfxq, waterq, reflectionq,
+        qlevel, qlevel, qlevel, qlevel, qlevel, qlevel, qlevel, aa);
     fclose(f);
+
     mf = fopen(mp, "wb");
     if (mf) { fputs(want_sig, mf); fclose(mf); }
-    w64_log("[android] wrote GamerProfile.xml (%dx%d, preset=%s, %d fps, tex=%s, shd=%s, aa=%s, low_ram=%d)",
-            sw, sh, preset ? preset : "balanced", fps_cap, texq, shdq, aa, low_ram);
+    w64_log("[android] wrote GamerProfile.xml (%dx%d, preset=%s, %d fps, tex=%s, aa=%s, low_ram=%d)",
+            sw, sh, preset ? preset : "balanced", fps_cap, texq, aa, low_ram);
 }
 
 __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
@@ -512,6 +527,9 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
     int fps_cap = (fps_env && atoi(fps_env) == 30) ? 30 : 60;
     const char *preset = getenv("W64_GFX_PRESET");
     if (!preset || !*preset) preset = "balanced";
+    /* The ARM64 default in arm_tso_mode() is strict mode 3 when no override is set. */
+    const char *tso_mode = getenv("SE64_JIT_TSO");
+    if (!tso_mode || !*tso_mode) tso_mode = "3";
     w64_user32_set_screen(g_sw, g_sh);
     hp_wsi_set_screen((uint32_t)g_sw, (uint32_t)g_sh);
     char scr[32];
@@ -522,7 +540,8 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
     /* Self-describing startup diagnostic header (also persisted for 1-Tap Copy Log). */
     w64_log("[diag] GPU: %s", wdGetDetectedGpu());
     w64_log("[diag] %s", wdGetVulkanDriverSummary());
-    w64_log("[diag] Render: %dx%d | Preset: %s | FPS cap: %d | JIT: wdjit-v1", g_sw, g_sh, preset, fps_cap);
+    w64_log("[diag] Render: %dx%d | Preset: %s | FPS cap: %d | tso=%s | JIT: wdjit-v1",
+            g_sw, g_sh, preset, fps_cap, tso_mode);
     w64_log("[diag] Game: %s | User: %s | Saves: %s", w64_gamedir, w64_userdir,
             getenv("W64_SAVEDIR") ? getenv("W64_SAVEDIR") : "(default)");
     {
@@ -530,8 +549,8 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
         snprintf(diagp, sizeof diagp, "%s/last_diag.txt", w64_userdir);
         FILE *df = fopen(diagp, "w");
         if (df) {
-            fprintf(df, "GPU: %s\n%s\nRender: %dx%d | Preset: %s | FPS: %d | JIT: wdjit-v1\n",
-                    wdGetDetectedGpu(), wdGetVulkanDriverSummary(), g_sw, g_sh, preset, fps_cap);
+            fprintf(df, "GPU: %s\n%s\nRender: %dx%d | Preset: %s | FPS: %d | tso=%s | JIT: wdjit-v1\n",
+                    wdGetDetectedGpu(), wdGetVulkanDriverSummary(), g_sw, g_sh, preset, fps_cap, tso_mode);
             fclose(df);
         }
     }
