@@ -47,6 +47,12 @@
     <string name="tso_store_release">Smart TSO + Store-Release</string>
     <string name="tso_strict">Strict TSO (Standard / Sicher)</string>
     <string name="tso_off">TSO aus (Experimentell, maximale FPS)</string>
+    <string name="setting_shadows">Schatten: %1$s</string>
+    <string name="shadows_off">Aus (Am schnellsten — minimale Schattenstufe)</string>
+    <string name="shadows_on">Ein</string>
+    <string name="setting_ped_density">Passanten-/NPC-Dichte: %1$d%%</string>
+    <string name="setting_traffic_density">Verkehr / aktive Fahrzeuge: %1$d%%</string>
+    <string name="setting_props_density">Geparkte Autos / Weltobjekte: %1$d%%</string>
     <string name="status_data_found">Spieldaten gefunden (%1$s · %2$s).</string>
     <string name="status_source_internal">Interner Speicher</string>
     <string name="status_source_sdcard">SD-Karte</string>
